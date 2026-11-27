@@ -45,6 +45,13 @@ class DictionaryController {
   + handleSearch(): void
   + refreshSuggestions(prefix: String): void
 }
+class PronunciationService {
+  + lookup(word: String): CompletableFuture<Pronunciation>
+}
+class Pronunciation {
+  + phonetic: String
+  + audio: URI
+}
 class DictionaryApp {
   + start(stage: Stage): void
 }
@@ -53,6 +60,8 @@ DictionaryService *-- "1" Trie
 DictionaryService o-- "0..*" Word : words
 DictionaryService --> "1" DictionaryRepository
 DictionaryController --> "1" DictionaryService
+DictionaryController --> "1" PronunciationService
+PronunciationService --> Pronunciation
 DictionaryApp --> DictionaryController
 note right of DictionaryService
   Đồng bộ HashMap và Trie.

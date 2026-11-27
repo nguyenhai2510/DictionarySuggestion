@@ -3,6 +3,9 @@ module com.dictionary.dictionarysuggestion {
 
     requires javafx.controls;
     requires javafx.fxml;
+    requires javafx.media;
+    requires java.net.http;
+    requires com.fasterxml.jackson.databind;
 
     exports com.dictionary.dictionarysuggestion;
     exports com.dictionary.dictionarysuggestion.model;

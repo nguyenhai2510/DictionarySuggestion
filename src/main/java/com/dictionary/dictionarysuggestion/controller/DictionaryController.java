@@ -3,19 +3,37 @@ package com.dictionary.dictionarysuggestion.controller;
 
 import com.dictionary.dictionarysuggestion.model.Word;
 import com.dictionary.dictionarysuggestion.service.DictionaryService;
+import com.dictionary.dictionarysuggestion.service.PronunciationService;
 
+import javafx.application.Platform;
 import javafx.collections.FXCollections;
-import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
+import javafx.scene.media.Media;
+import javafx.scene.media.MediaPlayer;
 
 import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 public class DictionaryController {
 
     private final DictionaryService service;
+    private final PronunciationService pronunciationService = new PronunciationService();
+    private final Label pronunciationLabel = new Label("Select a word to see its pronunciation.");
+    private final Button playButton = new Button("Listen");
+    private CompletableFuture<?> pronunciationRequest;
+    private long selectionVersion;
+    private URI audioUri;
+    private PronunciationService.Pronunciation pronunciation;
+    private MediaPlayer player;
+    private Path audioFile;
+    private long playbackVersion;
+    private String pronunciationText;
 
     private final TableView<Word> table = new TableView<>();
     private final ListView<Word> suggestions = new ListView<>();
@@ -65,15 +83,10 @@ public class DictionaryController {
                 (obs, oldValue, newValue) -> updateSuggestions(newValue)
         );
 
-        suggestions.setOnMouseClicked(event -> {
-            Word selected = suggestions.getSelectionModel()
-                    .getSelectedItem();
-
+        suggestions.getSelectionModel().selectedItemProperty().addListener((obs, oldWord, selected) -> {
             if (selected != null) {
                 table.getSelectionModel().select(selected);
                 table.scrollTo(selected);
-                englishField.setText(selected.getEnglishWord());
-                meaningField.setText(selected.getVietnameseMeaning());
             }
         });
 
@@ -118,7 +131,13 @@ public class DictionaryController {
                                 selected.getVietnameseMeaning()
                         );
                     }
+                    loadPronunciation(selected);
                 });
+
+        playButton.setDisable(true);
+        playButton.setOnAction(event -> playPronunciation());
+        pronunciationLabel.setWrapText(true);
+        HBox pronunciationRow = new HBox(12, pronunciationLabel, playButton);
 
         // Form quản lý
         englishField.setPromptText("English word");
@@ -144,6 +163,7 @@ public class DictionaryController {
             englishField.clear();
             meaningField.clear();
             table.getSelectionModel().clearSelection();
+            suggestions.getSelectionModel().clearSelection();
         });
 
         HBox buttonRow = new HBox(
@@ -172,13 +192,14 @@ public class DictionaryController {
         statusLabel.setStyle("-fx-text-fill: #475569;");
 
         VBox root = new VBox(
-                14,
+                10,
                 header,
                 new Label("Search & Suggestions"),
                 searchField,
                 suggestions,
                 new Label("Dictionary Entries"),
                 table,
+                pronunciationRow,
                 new Label("Manage Vocabulary"),
                 inputRow,
                 buttonRow,
@@ -191,6 +212,119 @@ public class DictionaryController {
         refreshTable();
 
         return root;
+    }
+
+    private void loadPronunciation(Word selected) {
+        long version = ++selectionVersion;
+        if (pronunciationRequest != null) pronunciationRequest.cancel(true);
+        stopAudio();
+        audioUri = null;
+        pronunciation = null;
+        playButton.setDisable(true);
+        if (selected == null) {
+            pronunciationLabel.setText("Select a word to see its pronunciation.");
+            return;
+        }
+        pronunciationLabel.setText("Loading pronunciation for " + selected.getEnglishWord() + "...");
+        pronunciationRequest = pronunciationService.lookup(selected.getEnglishWord())
+                .whenComplete((result, error) -> Platform.runLater(() -> {
+                    if (version != selectionVersion) return;
+                    if (error != null) {
+                        Throwable cause = error;
+                        while (cause.getCause() != null) cause = cause.getCause();
+                        pronunciationLabel.setText(cause instanceof PronunciationService.WordNotFoundException
+                                ? "Word not found in pronunciation service."
+                                : "Pronunciation unavailable. Check your connection and try again.");
+                        return;
+                    }
+                    audioUri = result.audio();
+                    pronunciation = result;
+                    if (audioUri != null) pronunciationService.prepareAudio(result);
+                    playButton.setDisable(audioUri == null);
+                    String ipa = result.phonetic() == null ? "IPA unavailable" : result.phonetic();
+                    pronunciationText = selected.getEnglishWord() + ": " + ipa
+                            + (audioUri == null ? " (audio unavailable)" : "");
+                    pronunciationLabel.setText(pronunciationText);
+                }));
+    }
+
+    private void playPronunciation() {
+        if (audioUri == null) return;
+        stopAudio();
+        long version = playbackVersion;
+        playButton.setDisable(true);
+        pronunciationLabel.setText(pronunciationText + " — Loading audio...");
+        pronunciationService.prepareAudio(pronunciation).thenApplyAsync(bytes -> {
+            Path file = null;
+            try {
+                file = Files.createTempFile("dictionary-pronunciation-", ".mp3");
+                file.toFile().deleteOnExit();
+                Files.write(file, bytes);
+                return file;
+            } catch (IOException ex) {
+                deleteAudioFile(file);
+                throw new java.util.concurrent.CompletionException(ex);
+            }
+        }).whenComplete((file, error) -> Platform.runLater(() -> {
+            if (version != playbackVersion) {
+                deleteAudioFile(file);
+                return;
+            }
+            playButton.setDisable(false);
+            if (error != null) {
+                pronunciationLabel.setText(pronunciationText + " — Audio download failed. Check your connection and retry.");
+                return;
+            }
+            audioFile = file;
+            startAudio(file);
+        }));
+    }
+
+    private void startAudio(Path file) {
+        try {
+            Media media = new Media(file.toUri().toString());
+            MediaPlayer current = new MediaPlayer(media);
+            player = current;
+            Runnable onError = () -> {
+                if (player == current) {
+                    pronunciationLabel.setText(pronunciationText + " — Unable to play audio. Check your audio device.");
+                    stopAudio();
+                }
+            };
+            media.setOnError(onError);
+            current.setOnError(onError);
+            current.setOnPlaying(() -> pronunciationLabel.setText(pronunciationText + " — Playing..."));
+            current.setOnEndOfMedia(() -> {
+                pronunciationLabel.setText(pronunciationText);
+                stopAudio();
+            });
+            current.play();
+        } catch (RuntimeException ex) {
+            pronunciationLabel.setText(pronunciationText + " — Unable to play audio. Check your audio device.");
+            stopAudio();
+        }
+    }
+
+    private void stopAudio() {
+        playbackVersion++;
+        if (player != null) {
+            player.dispose();
+            player = null;
+        }
+        deleteAudioFile(audioFile);
+        audioFile = null;
+    }
+
+    private void deleteAudioFile(Path file) {
+        if (file != null) {
+            try { Files.deleteIfExists(file); } catch (IOException ignored) { file.toFile().deleteOnExit(); }
+        }
+    }
+
+    public void close() {
+        selectionVersion++;
+        if (pronunciationRequest != null) pronunciationRequest.cancel(true);
+        stopAudio();
     }
 
     private void refreshTable() {

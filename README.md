@@ -22,6 +22,7 @@ The project demonstrates the practical application of two data structures:
 - Delete existing words.
 - Display vocabulary in a JavaFX TableView.
 - Save and load dictionary data using CSV files.
+- Select a word to see its IPA pronunciation and listen to available audio from [Free Dictionary API](https://dictionaryapi.dev/).
 
 ## 3. Technologies
 
@@ -53,6 +54,9 @@ The project is organized into the following packages:
 - Windows, macOS, or Linux with a supported JavaFX environment
 - IntelliJ IDEA (recommended)
 - Internet connection for the first Maven dependency download
+- Internet connection for pronunciation lookup and audio playback; some words may have no IPA or audio. Pronunciation data is not saved in the CSV. Playback support can vary by platform.
+- If an audio link from Free Dictionary API fails, the application tries an available MP3 derivative from the linked Wikimedia Commons source.
+- Pronunciation audio begins loading after a word is selected. Recent pronunciation data and audio are cached in memory for the current session; the first lookup still depends on the network.
 
 ## 6. How to Run
 
@@ -85,16 +89,7 @@ Run all JUnit tests:
 .\mvnw.cmd clean test
 ```
 
-Verified test results:
-
-| Test Class | Passed |
-|---|---|
-| TrieTest | 6 |
-| DictionaryServiceTest | 7 |
-| DictionaryRepositoryTest | 3 |
-| **Total** | **16** |
-
-All 16 automated tests passed with zero failures, errors, or skipped tests.
+The tests cover the Trie, dictionary service, CSV repository, and pronunciation response handling. Pronunciation tests use simulated HTTP responses rather than an external network service.
 
 ## 8. UML Diagrams
 
@@ -116,7 +111,6 @@ JUnit test results:
 
 - Import larger vocabulary datasets.
 - Add fuzzy search for misspelled words.
-- Support word pronunciation.
 - Improve the JavaFX interface.
 - Add more automated tests and performance benchmarks.
 

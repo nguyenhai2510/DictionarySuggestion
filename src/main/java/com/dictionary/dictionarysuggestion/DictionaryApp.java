@@ -50,6 +50,7 @@ public class DictionaryApp extends Application {
         );
 
         stage.setScene(scene);
+        stage.setOnHidden(event -> controller.close());
         stage.setMinWidth(750);
         stage.setMinHeight(650);
         stage.show();
